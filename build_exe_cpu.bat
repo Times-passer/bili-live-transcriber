@@ -5,6 +5,7 @@ REM 需先在 .venv 中安装 pyinstaller
 .venv\Scripts\pyinstaller.exe --noconfirm --windowed --name BiliLiveTranscriber ^
   --paths src ^
   --collect-all faster_whisper --collect-all ctranslate2 ^
+  --collect-all capture_system_or_process_audio ^
   --exclude-module PySide6.QtWebEngineCore ^
   --exclude-module PySide6.QtWebEngineWidgets ^
   --exclude-module PySide6.QtWebEngineQuick ^

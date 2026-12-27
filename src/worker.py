@@ -6,6 +6,7 @@ import threading
 from PySide6.QtCore import QThread, Signal
 
 import bili_api
+from app_audio import AppAudioStream
 from asr_engine import ASREngine, Segmenter
 from audio_stream import AudioStream
 from session_writer import SessionWriter, fmt_hms
@@ -21,15 +22,17 @@ class TranscribeWorker(QThread):
 
     def __init__(self, room_input: str, model: str, language: str, out_dir: str,
                  use_mirror: bool, auto_follow: bool, txt_timestamp: bool = True,
-                 cookie: str = ""):
+                 cookie: str = "", mode: str = "bili", target_app: dict | None = None):
         super().__init__()
         self.room_input, self.model, self.language = room_input, model, language
         self.out_dir, self.use_mirror, self.auto_follow = out_dir, use_mirror, auto_follow
         self.txt_timestamp = txt_timestamp
         self.cookie = cookie
+        self.mode = mode
+        self.target_app = target_app
         self._writer: SessionWriter | None = None
         self._stop = threading.Event()
-        self._stream: AudioStream | None = None
+        self._stream = None
 
     def set_txt_timestamp(self, on: bool):
         self.txt_timestamp = on
@@ -53,6 +56,17 @@ class TranscribeWorker(QThread):
             os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
             # 镜像站配合 xet 通道实测会卡在 0 字节，改用普通 HTTP 下载
             os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+        if self.mode == "app":
+            if not self.target_app:
+                self.failed.emit("请先选择要抓取声音的应用")
+                return
+            self.status.emit("加载识别模型…")
+            engine = ASREngine(self.model, self.language, log=self.status.emit)
+            engine.load()
+            self.status.emit(f"模型就绪（{engine.device.upper()}）")
+            self._app_session(engine, self.target_app)
+            return
+
         self.status.emit("查询直播间…")
         info = bili_api.get_room_info(self.room_input, cookie=self.cookie)
         self.status.emit("加载识别模型…")
@@ -74,6 +88,18 @@ class TranscribeWorker(QThread):
                 return
             self._stop.wait(5)
 
+    def _app_session(self, engine: ASREngine, target_app: dict):
+        name = target_app["name"]
+        pid = target_app["pid"]
+        writer = SessionWriter(self.out_dir, f"应用_{name}", pid, f"按应用抓取声音：{name}",
+                               include_timestamp=self.txt_timestamp)
+        self._writer = writer
+        self.line.emit(f"—— 开始抓取应用：{name} (PID {pid}) ——")
+        self.line.emit(f"保存到：{writer.txt_path}")
+        stream = self._stream = AppAudioStream()
+        stream.start(target_app)
+        self._consume_stream(engine, stream, writer, name)
+
     def _session(self, engine: ASREngine, info: dict):
         url = bili_api.get_stream_url(info["room_id"], cookie=self.cookie)
         writer = SessionWriter(self.out_dir, info["anchor"], info["room_id"], info["title"],
@@ -83,6 +109,9 @@ class TranscribeWorker(QThread):
         self.line.emit(f"保存到：{writer.txt_path}")
         stream = self._stream = AudioStream()
         stream.start(url, cookie=self.cookie)
+        self._consume_stream(engine, stream, writer, info["anchor"])
+
+    def _consume_stream(self, engine: ASREngine, stream, writer: SessionWriter, label: str):
         q: queue.Queue = queue.Queue()
 
         def reader():
@@ -95,7 +124,7 @@ class TranscribeWorker(QThread):
 
         threading.Thread(target=reader, daemon=True).start()
         seg = Segmenter()
-        self.status.emit(f"转写中：{info['anchor']}")
+        self.status.emit(f"转写中：{label}")
 
         def handle(item):
             if not item:

@@ -8,6 +8,7 @@ from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QPushButton, QSlider, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
 
+from app_audio import list_audio_apps
 from audio_stream import app_dir
 from worker import TranscribeWorker
 
@@ -77,6 +78,13 @@ class MainWindow(QWidget):
 
         self.room = QLineEdit()
         self.room.setPlaceholderText("粘贴直播间链接或房间号，如 https://live.bilibili.com/12345")
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("B站直播流（不混入游戏声音）", "bili")
+        self.mode_combo.addItem("按应用抓取声音（充电/加密/任意网页）", "app")
+        self.mode_combo.currentIndexChanged.connect(self.on_mode_changed)
+        self.app_combo = QComboBox()
+        self.app_refresh_btn = QPushButton("刷新应用")
+        self.app_refresh_btn.clicked.connect(self.refresh_apps)
         self.cookie_input = QLineEdit(self._cfg.get("cookie", ""))
         self.cookie_input.setEchoMode(QLineEdit.Password)
         self.cookie_input.setPlaceholderText("仅充电/付费直播需要：粘贴 SESSDATA（仅存本地）")
@@ -131,15 +139,32 @@ class MainWindow(QWidget):
         self.apply_font()
         self.apply_text_color()
 
+        row_mode = QHBoxLayout()
+        row_mode.addWidget(QLabel("采集模式"))
+        row_mode.addWidget(self.mode_combo, 1)
+        row_mode.addWidget(self.btn)
+
+        self.bili_panel = QWidget()
+        bili_lay = QVBoxLayout(self.bili_panel)
+        bili_lay.setContentsMargins(0, 0, 0, 0)
         row1 = QHBoxLayout()
         row1.addWidget(QLabel("直播间"))
         row1.addWidget(self.room, 1)
-        row1.addWidget(self.btn)
         row_cookie = QHBoxLayout()
         row_cookie.addWidget(QLabel("Cookie"))
         row_cookie.addWidget(self.cookie_input, 1)
         row_cookie.addWidget(self.cookie_toggle_btn)
         row_cookie.addWidget(cookie_help_btn)
+        bili_lay.addLayout(row1)
+        bili_lay.addLayout(row_cookie)
+
+        self.app_panel = QWidget()
+        app_lay = QHBoxLayout(self.app_panel)
+        app_lay.setContentsMargins(0, 0, 0, 0)
+        app_lay.addWidget(QLabel("目标应用"))
+        app_lay.addWidget(self.app_combo, 1)
+        app_lay.addWidget(self.app_refresh_btn)
+
         row2 = QHBoxLayout()
         for w in (QLabel("模型"), self.model, QLabel("语言"), self.lang):
             row2.addWidget(w)
@@ -167,14 +192,16 @@ class MainWindow(QWidget):
         row5.addStretch(1)
 
         lay = QVBoxLayout(self)
-        lay.addLayout(row1)
-        lay.addLayout(row_cookie)
+        lay.addLayout(row_mode)
+        lay.addWidget(self.bili_panel)
+        lay.addWidget(self.app_panel)
         lay.addLayout(row2)
         lay.addLayout(row3)
         lay.addLayout(row4)
         lay.addLayout(row5)
         lay.addWidget(self.view, 1)
         lay.addWidget(self.status)
+        self.on_mode_changed()
 
     def apply_font(self):
         self.view.setFont(QFont("Microsoft YaHei", self.font_size.value()))
@@ -199,6 +226,28 @@ class MainWindow(QWidget):
     def set_top(self, on: bool):
         self.setWindowFlag(Qt.WindowStaysOnTopHint, on)
         self.show()
+
+    def on_mode_changed(self):
+        is_app = self.mode_combo.currentData() == "app"
+        self.bili_panel.setVisible(not is_app)
+        self.app_panel.setVisible(is_app)
+        self.follow.setEnabled(not is_app)
+        if is_app and self.app_combo.count() == 0:
+            self.refresh_apps()
+
+    def refresh_apps(self):
+        self.app_combo.clear()
+        try:
+            apps = list_audio_apps()
+        except Exception as e:
+            self.status.setText(f"读取应用列表失败：{e}")
+            return
+        if not apps:
+            self.status.setText("未检测到可抓取的应用，请先打开浏览器播放声音后点「刷新应用」")
+            return
+        for item in apps:
+            self.app_combo.addItem(item["label"], item)
+        self.status.setText(f"已检测到 {len(apps)} 个可抓取应用（🔊 表示正在发声）")
 
     def toggle_cookie_echo(self, shown: bool):
         self.cookie_input.setEchoMode(QLineEdit.Normal if shown else QLineEdit.Password)
@@ -231,17 +280,31 @@ class MainWindow(QWidget):
             self.status.setText("正在停止…")
             self.worker.stop()
             return
-        text = self.room.text().strip()
-        if not text:
-            QMessageBox.warning(self, "提示", "请先输入直播间链接或房间号")
-            return
-        cookie = self.cookie_input.text().strip()
-        self.save_cookie()
-        self._entries.clear()
-        self.view.clear()
-        self.worker = TranscribeWorker(text, self.model.currentText(), self.lang.currentData(),
-                                       self.out_dir, self.mirror.isChecked(), self.follow.isChecked(),
-                                       txt_timestamp=self.txt_ts.isChecked(), cookie=cookie)
+        mode = self.mode_combo.currentData()
+        if mode == "app":
+            target_app = self.app_combo.currentData()
+            if not target_app:
+                QMessageBox.warning(self, "提示", "请先点击「刷新应用」并选择要抓取声音的应用（如 chrome.exe）")
+                return
+            self._entries.clear()
+            self.view.clear()
+            self.worker = TranscribeWorker("", self.model.currentText(), self.lang.currentData(),
+                                           self.out_dir, self.mirror.isChecked(), False,
+                                           txt_timestamp=self.txt_ts.isChecked(),
+                                           mode="app", target_app=target_app)
+        else:
+            text = self.room.text().strip()
+            if not text:
+                QMessageBox.warning(self, "提示", "请先输入直播间链接或房间号")
+                return
+            cookie = self.cookie_input.text().strip()
+            self.save_cookie()
+            self._entries.clear()
+            self.view.clear()
+            self.worker = TranscribeWorker(text, self.model.currentText(), self.lang.currentData(),
+                                           self.out_dir, self.mirror.isChecked(), self.follow.isChecked(),
+                                           txt_timestamp=self.txt_ts.isChecked(), cookie=cookie,
+                                           mode="bili")
         self.worker.status.connect(self.status.setText)
         self.worker.line.connect(self.append_meta)
         self.worker.transcript.connect(self.append_transcript)

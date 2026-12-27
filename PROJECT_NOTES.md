@@ -23,8 +23,10 @@ B站接口取流(`bili_api`) → ffmpeg 输出 16k 单声道 PCM(`audio_stream`)
   - 冒烟脚本：`.venv\Scripts\python.exe tests\e2e_test.py <直播间链接> [秒数] [模型]`
 - [x] 新增「界面显示时间戳」与「TXT保存时间戳」两个独立开关，支持运行中实时切换（`.srt` 始终保留时间轴）。
 - [x] 界面离屏创建与时间戳开关单测通过。
+- [x] 支持可选填入本地 B站 Cookie（`config.json`，已 gitignore）及内置获取教程（注：实测部分充电直播 `room_shield: 1` 仅靠 `SESSDATA` 仍返回 `playurl: null`）。
+- [x] 第二阶段提前完成：**按应用抓取声音**（`src/app_audio.py`，基于 `capture-system-or-process-audio` WASAPI 进程回环采集），可在界面切换「B站直播流」/「按应用抓取声音」，只抓所选应用（如 `chrome.exe`），不混入游戏声音，无需 Cookie。
 - [ ] 台式机 CUDA 实测（暂搁置，等用户通知；cuBLAS/cuDNN DLL 路径、速度、显存）。
-- [ ] 笔记本 CPU 版 `.exe` 打包（`build_exe_cpu.bat`）。
+- [ ] 笔记本 CPU 版 `.exe` 重新打包（需加入 `--collect-all capture_system_or_process_audio`）。
 - [ ] PyInstaller 打包实测。
 
 ## 第二阶段（未做）
