@@ -1,0 +1,4 @@
+# NVIDIA 显卡（如 3060 Ti）额外安装：提供 CUDA 12 / cuDNN 9 运行库
+-r requirements.txt
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*

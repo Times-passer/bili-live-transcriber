@@ -1,0 +1,115 @@
+"""小窗界面。"""
+import os
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtCore import QUrl
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
+                               QMessageBox, QPushButton, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
+
+from audio_stream import app_dir
+from worker import TranscribeWorker
+
+MODELS = ["auto", "large-v3-turbo", "medium", "small", "base"]
+LANGS = [("中文", "zh"), ("自动检测", "auto"), ("英语", "en"), ("日语", "ja"), ("韩语", "ko")]
+
+
+class MainWindow(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("B站直播实时转写")
+        self.resize(560, 520)
+        self.worker: TranscribeWorker | None = None
+        self.out_dir = os.path.join(app_dir(), "transcripts")
+
+        self.room = QLineEdit()
+        self.room.setPlaceholderText("粘贴直播间链接或房间号，如 https://live.bilibili.com/12345")
+        self.model = QComboBox()
+        self.model.addItems(MODELS)
+        self.lang = QComboBox()
+        for label, code in LANGS:
+            self.lang.addItem(label, code)
+        self.btn = QPushButton("开始转写")
+        self.btn.clicked.connect(self.toggle)
+        self.follow = QCheckBox("下播后自动等待并续录下一场")
+        self.follow.setChecked(True)
+        self.mirror = QCheckBox("使用国内镜像下载模型")
+        self.mirror.setChecked(True)
+        self.top = QCheckBox("窗口置顶")
+        self.top.toggled.connect(self.set_top)
+        self.font_size = QSpinBox()
+        self.font_size.setRange(10, 40)
+        self.font_size.setValue(14)
+        self.font_size.valueChanged.connect(self.apply_font)
+        open_btn = QPushButton("打开文稿目录")
+        open_btn.clicked.connect(self.open_dir)
+        self.status = QLabel("就绪")
+        self.view = QTextEdit()
+        self.view.setReadOnly(True)
+        self.apply_font()
+
+        row1 = QHBoxLayout()
+        row1.addWidget(QLabel("直播间"))
+        row1.addWidget(self.room, 1)
+        row1.addWidget(self.btn)
+        row2 = QHBoxLayout()
+        for w in (QLabel("模型"), self.model, QLabel("语言"), self.lang, QLabel("字号"), self.font_size):
+            row2.addWidget(w)
+        row2.addStretch(1)
+        row2.addWidget(open_btn)
+        row3 = QHBoxLayout()
+        for w in (self.follow, self.mirror, self.top):
+            row3.addWidget(w)
+        row3.addStretch(1)
+
+        lay = QVBoxLayout(self)
+        lay.addLayout(row1)
+        lay.addLayout(row2)
+        lay.addLayout(row3)
+        lay.addWidget(self.view, 1)
+        lay.addWidget(self.status)
+
+    def apply_font(self):
+        self.view.setFont(QFont("Microsoft YaHei", self.font_size.value()))
+
+    def set_top(self, on: bool):
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, on)
+        self.show()
+
+    def open_dir(self):
+        os.makedirs(self.out_dir, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.out_dir))
+
+    def toggle(self):
+        if self.worker and self.worker.isRunning():
+            self.btn.setEnabled(False)
+            self.status.setText("正在停止…")
+            self.worker.stop()
+            return
+        text = self.room.text().strip()
+        if not text:
+            QMessageBox.warning(self, "提示", "请先输入直播间链接或房间号")
+            return
+        self.view.clear()
+        self.worker = TranscribeWorker(text, self.model.currentText(), self.lang.currentData(),
+                                       self.out_dir, self.mirror.isChecked(), self.follow.isChecked())
+        self.worker.status.connect(self.status.setText)
+        self.worker.line.connect(self.append_line)
+        self.worker.failed.connect(lambda m: QMessageBox.critical(self, "出错", m))
+        self.worker.finished.connect(self.on_finished)
+        self.worker.start()
+        self.btn.setText("停止")
+
+    def append_line(self, s: str):
+        self.view.append(s)
+        self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
+
+    def on_finished(self):
+        self.btn.setText("开始转写")
+        self.btn.setEnabled(True)
+
+    def closeEvent(self, e):
+        if self.worker and self.worker.isRunning():
+            self.worker.stop()
+            self.worker.wait(5000)
+        e.accept()
