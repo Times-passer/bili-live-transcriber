@@ -16,15 +16,23 @@ CHUNK_BYTES = 16000  # 0.5 秒音频
 class TranscribeWorker(QThread):
     status = Signal(str)
     line = Signal(str)
+    transcript = Signal(str, str)  # (时间戳字符串, 识别文本)
     failed = Signal(str)
 
     def __init__(self, room_input: str, model: str, language: str, out_dir: str,
-                 use_mirror: bool, auto_follow: bool):
+                 use_mirror: bool, auto_follow: bool, txt_timestamp: bool = True):
         super().__init__()
         self.room_input, self.model, self.language = room_input, model, language
         self.out_dir, self.use_mirror, self.auto_follow = out_dir, use_mirror, auto_follow
+        self.txt_timestamp = txt_timestamp
+        self._writer: SessionWriter | None = None
         self._stop = threading.Event()
         self._stream: AudioStream | None = None
+
+    def set_txt_timestamp(self, on: bool):
+        self.txt_timestamp = on
+        if self._writer is not None:
+            self._writer.include_timestamp = on
 
     def stop(self):
         self._stop.set()
@@ -66,7 +74,9 @@ class TranscribeWorker(QThread):
 
     def _session(self, engine: ASREngine, info: dict):
         url = bili_api.get_stream_url(info["room_id"])
-        writer = SessionWriter(self.out_dir, info["anchor"], info["room_id"], info["title"])
+        writer = SessionWriter(self.out_dir, info["anchor"], info["room_id"], info["title"],
+                               include_timestamp=self.txt_timestamp)
+        self._writer = writer
         self.line.emit(f"—— 开始转写：{info['anchor']}｜{info['title']} ——")
         self.line.emit(f"保存到：{writer.txt_path}")
         stream = self._stream = AudioStream()
@@ -92,7 +102,7 @@ class TranscribeWorker(QThread):
             text = engine.transcribe(audio)
             if text:
                 writer.add(start, end, text)
-                self.line.emit(f"[{fmt_hms(start)}] {text}")
+                self.transcript.emit(fmt_hms(start), text)
 
         try:
             while not self._stop.is_set():
@@ -110,4 +120,5 @@ class TranscribeWorker(QThread):
         finally:
             stream.stop()
             writer.close()
+            self._writer = None
             self.line.emit("—— 本场转写结束 ——")

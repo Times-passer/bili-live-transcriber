@@ -19,12 +19,14 @@ def fmt_srt(sec: float) -> str:
 
 
 class SessionWriter:
-    def __init__(self, out_dir: str, anchor: str, room_id: int, title: str):
+    def __init__(self, out_dir: str, anchor: str, room_id: int, title: str,
+                 include_timestamp: bool = True):
         start = datetime.now()
         folder = os.path.join(out_dir, _safe(anchor))
         os.makedirs(folder, exist_ok=True)
         base = os.path.join(folder, f"{_safe(anchor)}_{start:%Y%m%d_%H%M%S}")
         self.txt_path, self.srt_path = base + ".txt", base + ".srt"
+        self.include_timestamp = include_timestamp
         self._txt = open(self.txt_path, "w", encoding="utf-8")
         self._srt = open(self.srt_path, "w", encoding="utf-8")
         self._idx = 0
@@ -34,7 +36,8 @@ class SessionWriter:
 
     def add(self, start: float, end: float, text: str):
         self._idx += 1
-        self._txt.write(f"[{fmt_hms(start)}] {text}\n")
+        line = f"[{fmt_hms(start)}] {text}\n" if self.include_timestamp else f"{text}\n"
+        self._txt.write(line)
         self._srt.write(f"{self._idx}\n{fmt_srt(start)} --> {fmt_srt(end)}\n{text}\n\n")
         self._txt.flush()
         self._srt.flush()
