@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import sys
 
-from bili_api import REFERER, UA
+from bili_api import REFERER, UA, normalize_cookie
 
 SAMPLE_RATE = 16000
 
@@ -32,10 +32,14 @@ class AudioStream:
     def __init__(self):
         self.proc: subprocess.Popen | None = None
 
-    def start(self, url: str):
+    def start(self, url: str, cookie: str = ""):
+        headers = f"Referer: {REFERER}\r\n"
+        c = normalize_cookie(cookie)
+        if c:
+            headers += f"Cookie: {c}\r\n"
         cmd = [
             find_ffmpeg(), "-hide_banner", "-loglevel", "error",
-            "-user_agent", UA, "-headers", f"Referer: {REFERER}\r\n",
+            "-user_agent", UA, "-headers", headers,
             "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
             "-i", url, "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "pipe:1",
         ]

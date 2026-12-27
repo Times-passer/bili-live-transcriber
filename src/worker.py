@@ -20,11 +20,13 @@ class TranscribeWorker(QThread):
     failed = Signal(str)
 
     def __init__(self, room_input: str, model: str, language: str, out_dir: str,
-                 use_mirror: bool, auto_follow: bool, txt_timestamp: bool = True):
+                 use_mirror: bool, auto_follow: bool, txt_timestamp: bool = True,
+                 cookie: str = ""):
         super().__init__()
         self.room_input, self.model, self.language = room_input, model, language
         self.out_dir, self.use_mirror, self.auto_follow = out_dir, use_mirror, auto_follow
         self.txt_timestamp = txt_timestamp
+        self.cookie = cookie
         self._writer: SessionWriter | None = None
         self._stop = threading.Event()
         self._stream: AudioStream | None = None
@@ -52,14 +54,14 @@ class TranscribeWorker(QThread):
             # 镜像站配合 xet 通道实测会卡在 0 字节，改用普通 HTTP 下载
             os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
         self.status.emit("查询直播间…")
-        info = bili_api.get_room_info(self.room_input)
+        info = bili_api.get_room_info(self.room_input, cookie=self.cookie)
         self.status.emit("加载识别模型…")
         engine = ASREngine(self.model, self.language, log=self.status.emit)
         engine.load()
         self.status.emit(f"模型就绪（{engine.device.upper()}）")
 
         while not self._stop.is_set():
-            info = bili_api.get_room_info(self.room_input)
+            info = bili_api.get_room_info(self.room_input, cookie=self.cookie)
             if not info["live"]:
                 if not self.auto_follow:
                     self.failed.emit(f"主播「{info['anchor']}」当前未开播")
@@ -73,14 +75,14 @@ class TranscribeWorker(QThread):
             self._stop.wait(5)
 
     def _session(self, engine: ASREngine, info: dict):
-        url = bili_api.get_stream_url(info["room_id"])
+        url = bili_api.get_stream_url(info["room_id"], cookie=self.cookie)
         writer = SessionWriter(self.out_dir, info["anchor"], info["room_id"], info["title"],
                                include_timestamp=self.txt_timestamp)
         self._writer = writer
         self.line.emit(f"—— 开始转写：{info['anchor']}｜{info['title']} ——")
         self.line.emit(f"保存到：{writer.txt_path}")
         stream = self._stream = AudioStream()
-        stream.start(url)
+        stream.start(url, cookie=self.cookie)
         q: queue.Queue = queue.Queue()
 
         def reader():

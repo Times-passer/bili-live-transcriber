@@ -1,4 +1,5 @@
 """小窗界面。"""
+import json
 import os
 
 from PySide6.QtCore import Qt
@@ -23,18 +24,69 @@ def get_model_cache_dir() -> str:
     return os.path.join(cache_home, "huggingface", "hub")
 
 
+def get_config_path() -> str:
+    return os.path.join(app_dir(), "config.json")
+
+
+def load_config() -> dict:
+    try:
+        with open(get_config_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_config(cfg: dict):
+    try:
+        with open(get_config_path(), "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+COOKIE_HELP_TEXT = (
+    "【为什么需要 Cookie？】\n"
+    "普通公开直播不需要填写；只有「充电专属 / 付费 / 需登录」的直播间，"
+    "B站要求验证账号权限才会下发直播流。\n\n"
+    "【快速获取 SESSDATA 的步骤（Chrome / Edge 通用）】\n"
+    "1. 在浏览器中打开该 B站直播间，确认已登录且能正常观看。\n"
+    "2. 按 F12 打开开发者工具。\n"
+    "3. 切换到「应用」（英文界面为 Application）选项卡。\n"
+    "4. 左侧展开「Cookie」→ 点击「https://live.bilibili.com」。\n"
+    "5. 在列表中找到名称为 SESSDATA 的那一行。\n"
+    "6. 双击它的「值（Value）」列，全选并复制。\n"
+    "7. 粘贴到本软件的 Cookie 输入框即可（直接粘贴那串值，无需自己加 SESSDATA=）。\n\n"
+    "【安全提示】\n"
+    "• Cookie 等同于你的临时登录凭据，请勿发给他人或截图外传。\n"
+    "• 本软件仅把它保存在同目录的 config.json 中（已被 .gitignore 忽略，不会上传）。\n"
+    "• 如果在网页端退出登录或过期，重新按上述步骤复制一份覆盖即可。"
+)
+
+
 class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("B站直播实时转写")
-        self.resize(560, 520)
+        self.resize(560, 560)
         self.worker: TranscribeWorker | None = None
         self.out_dir = os.path.join(app_dir(), "transcripts")
+        self._cfg = load_config()
         # 记录已显示条目，支持随时切换界面时间戳显示
         self._entries: list[tuple[str | None, str]] = []
 
         self.room = QLineEdit()
         self.room.setPlaceholderText("粘贴直播间链接或房间号，如 https://live.bilibili.com/12345")
+        self.cookie_input = QLineEdit(self._cfg.get("cookie", ""))
+        self.cookie_input.setEchoMode(QLineEdit.Password)
+        self.cookie_input.setPlaceholderText("仅充电/付费直播需要：粘贴 SESSDATA（仅存本地）")
+        self.cookie_input.editingFinished.connect(self.save_cookie)
+        self.cookie_toggle_btn = QPushButton("显示")
+        self.cookie_toggle_btn.setCheckable(True)
+        self.cookie_toggle_btn.setFixedWidth(52)
+        self.cookie_toggle_btn.toggled.connect(self.toggle_cookie_echo)
+        cookie_help_btn = QPushButton("如何获取?")
+        cookie_help_btn.clicked.connect(self.show_cookie_help)
         self.model = QComboBox()
         self.model.addItems(MODELS)
         self.lang = QComboBox()
@@ -83,6 +135,11 @@ class MainWindow(QWidget):
         row1.addWidget(QLabel("直播间"))
         row1.addWidget(self.room, 1)
         row1.addWidget(self.btn)
+        row_cookie = QHBoxLayout()
+        row_cookie.addWidget(QLabel("Cookie"))
+        row_cookie.addWidget(self.cookie_input, 1)
+        row_cookie.addWidget(self.cookie_toggle_btn)
+        row_cookie.addWidget(cookie_help_btn)
         row2 = QHBoxLayout()
         for w in (QLabel("模型"), self.model, QLabel("语言"), self.lang):
             row2.addWidget(w)
@@ -111,6 +168,7 @@ class MainWindow(QWidget):
 
         lay = QVBoxLayout(self)
         lay.addLayout(row1)
+        lay.addLayout(row_cookie)
         lay.addLayout(row2)
         lay.addLayout(row3)
         lay.addLayout(row4)
@@ -142,6 +200,22 @@ class MainWindow(QWidget):
         self.setWindowFlag(Qt.WindowStaysOnTopHint, on)
         self.show()
 
+    def toggle_cookie_echo(self, shown: bool):
+        self.cookie_input.setEchoMode(QLineEdit.Normal if shown else QLineEdit.Password)
+        self.cookie_toggle_btn.setText("隐藏" if shown else "显示")
+
+    def save_cookie(self):
+        self._cfg["cookie"] = self.cookie_input.text().strip()
+        save_config(self._cfg)
+
+    def show_cookie_help(self):
+        box = QMessageBox(self)
+        box.setWindowTitle("如何获取 B站 Cookie（SESSDATA）")
+        box.setIcon(QMessageBox.Information)
+        box.setText(COOKIE_HELP_TEXT)
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.exec()
+
     def open_dir(self):
         os.makedirs(self.out_dir, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.out_dir))
@@ -161,11 +235,13 @@ class MainWindow(QWidget):
         if not text:
             QMessageBox.warning(self, "提示", "请先输入直播间链接或房间号")
             return
+        cookie = self.cookie_input.text().strip()
+        self.save_cookie()
         self._entries.clear()
         self.view.clear()
         self.worker = TranscribeWorker(text, self.model.currentText(), self.lang.currentData(),
                                        self.out_dir, self.mirror.isChecked(), self.follow.isChecked(),
-                                       txt_timestamp=self.txt_ts.isChecked())
+                                       txt_timestamp=self.txt_ts.isChecked(), cookie=cookie)
         self.worker.status.connect(self.status.setText)
         self.worker.line.connect(self.append_meta)
         self.worker.transcript.connect(self.append_transcript)
