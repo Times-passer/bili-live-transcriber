@@ -5,8 +5,9 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QTextCursor
 from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QHBoxLayout, QLabel, QLineEdit,
-                               QMessageBox, QPushButton, QSlider, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QColorDialog, QComboBox, QHBoxLayout,
+                               QLabel, QLineEdit, QMessageBox, QPushButton, QSlider, QSpinBox,
+                               QTextEdit, QVBoxLayout, QWidget)
 
 from app_audio import list_audio_apps
 from audio_stream import app_dir
@@ -134,7 +135,7 @@ class MainWindow(QWidget):
         self.top = QCheckBox("窗口置顶")
         self.top.toggled.connect(self.set_top)
         self.dark_mode = QCheckBox("深色模式")
-        self.dark_mode.setChecked(bool(self._cfg.get("dark_mode", False)))
+        self.dark_mode.setChecked(bool(self._cfg.get("dark_mode", True)))
         self.dark_mode.toggled.connect(self.on_dark_mode_toggled)
         self.ui_ts = QCheckBox("界面显示时间戳")
         self.ui_ts.setChecked(True)
@@ -156,7 +157,18 @@ class MainWindow(QWidget):
         self.font_size = QSpinBox()
         self.font_size.setRange(10, 40)
         self.font_size.setValue(14)
+        self.font_size.setAlignment(Qt.AlignCenter)
+        self.font_size.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.font_size.setFixedWidth(40)
         self.font_size.valueChanged.connect(self.apply_font)
+        self.font_dec_btn = QPushButton("−")
+        self.font_dec_btn.setFixedSize(28, 24)
+        self.font_dec_btn.setToolTip("减小字号")
+        self.font_dec_btn.clicked.connect(self.font_size.stepDown)
+        self.font_inc_btn = QPushButton("+")
+        self.font_inc_btn.setFixedSize(28, 24)
+        self.font_inc_btn.setToolTip("增大字号")
+        self.font_inc_btn.clicked.connect(self.font_size.stepUp)
         model_dir_btn = QPushButton("打开模型目录")
         model_dir_btn.clicked.connect(self.open_model_dir)
         open_btn = QPushButton("打开文稿目录")
@@ -209,7 +221,9 @@ class MainWindow(QWidget):
         row4.addStretch(1)
         row5 = QHBoxLayout()
         row5.addWidget(QLabel("字号"))
+        row5.addWidget(self.font_dec_btn)
         row5.addWidget(self.font_size)
+        row5.addWidget(self.font_inc_btn)
         row5.addSpacing(12)
         row5.addWidget(QLabel("字体颜色"))
         row5.addWidget(self.color_btn)
