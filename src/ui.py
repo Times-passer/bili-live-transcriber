@@ -14,6 +14,15 @@ MODELS = ["auto", "large-v3-turbo", "medium", "small", "base"]
 LANGS = [("中文", "zh"), ("自动检测", "auto"), ("英语", "en"), ("日语", "ja"), ("韩语", "ko")]
 
 
+def get_model_cache_dir() -> str:
+    if os.environ.get("HF_HUB_CACHE"):
+        return os.environ["HF_HUB_CACHE"]
+    if os.environ.get("HF_HOME"):
+        return os.path.join(os.environ["HF_HOME"], "hub")
+    cache_home = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(cache_home, "huggingface", "hub")
+
+
 class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
@@ -60,6 +69,8 @@ class MainWindow(QWidget):
         self.font_size.setRange(10, 40)
         self.font_size.setValue(14)
         self.font_size.valueChanged.connect(self.apply_font)
+        model_dir_btn = QPushButton("打开模型目录")
+        model_dir_btn.clicked.connect(self.open_model_dir)
         open_btn = QPushButton("打开文稿目录")
         open_btn.clicked.connect(self.open_dir)
         self.status = QLabel("就绪")
@@ -73,9 +84,10 @@ class MainWindow(QWidget):
         row1.addWidget(self.room, 1)
         row1.addWidget(self.btn)
         row2 = QHBoxLayout()
-        for w in (QLabel("模型"), self.model, QLabel("语言"), self.lang, QLabel("字号"), self.font_size):
+        for w in (QLabel("模型"), self.model, QLabel("语言"), self.lang):
             row2.addWidget(w)
         row2.addStretch(1)
+        row2.addWidget(model_dir_btn)
         row2.addWidget(open_btn)
         row3 = QHBoxLayout()
         for w in (self.follow, self.mirror, self.top):
@@ -86,6 +98,9 @@ class MainWindow(QWidget):
             row4.addWidget(w)
         row4.addStretch(1)
         row5 = QHBoxLayout()
+        row5.addWidget(QLabel("字号"))
+        row5.addWidget(self.font_size)
+        row5.addSpacing(12)
         row5.addWidget(QLabel("字体颜色"))
         row5.addWidget(self.color_btn)
         row5.addSpacing(12)
@@ -130,6 +145,11 @@ class MainWindow(QWidget):
     def open_dir(self):
         os.makedirs(self.out_dir, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.out_dir))
+
+    def open_model_dir(self):
+        d = get_model_cache_dir()
+        os.makedirs(d, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(d))
 
     def toggle(self):
         if self.worker and self.worker.isRunning():
