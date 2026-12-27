@@ -41,6 +41,8 @@ class TranscribeWorker(QThread):
     def _run(self):
         if self.use_mirror:
             os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+            # 镜像站配合 xet 通道实测会卡在 0 字节，改用普通 HTTP 下载
+            os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
         self.status.emit("查询直播间…")
         info = bili_api.get_room_info(self.room_input)
         self.status.emit("加载识别模型…")

@@ -14,9 +14,16 @@ B站接口取流(`bili_api`) → ffmpeg 输出 16k 单声道 PCM(`audio_stream`)
 → faster-whisper 识别(`asr_engine.ASREngine`) → `session_writer` 写 txt/srt + UI 显示(`worker`/`ui`)。
 
 ## 进度
-- [x] 第一阶段代码已写完（2026-12-27），笔记本上仅做了语法检查。
-- [ ] 台式机 CUDA 实测（cuBLAS/cuDNN DLL 路径、速度、显存）。
-- [ ] 真实直播间端到端测试（取流接口字段是否仍有效）。
+- [x] 第一阶段代码已写完（2026-12-27）。
+- [x] 笔记本（CPU）端到端实测通过：房间 21686237 取流 → ffmpeg → 断句 → `small` int8 识别，中文可读。
+  - 前两段识别偏慢（首次预热，约 14~21 秒/12 秒音频），之后约 1.6~2 秒/12 秒音频，可实时。
+  - 直播有持续背景声，能量断句几乎只靠最长时长切段，故已把 `max_len` 12s→8s 以降低延迟（未复测）。
+  - 国内用 hf-mirror 下载模型时 xet 通道会卡在 0 字节，已默认 `HF_HUB_DISABLE_XET=1`。
+  - 环境：uv + Python 3.12，项目自带 `.venv`；`ffmpeg.exe`（essentials 版）放项目根目录（已 gitignore）。
+  - 冒烟脚本：`.venv\Scripts\python.exe tests\e2e_test.py <直播间链接> [秒数] [模型]`
+- [x] 界面离屏创建通过（未做人工点击测试）。
+- [ ] 台式机 CUDA 实测（暂搁置，等用户通知；cuBLAS/cuDNN DLL 路径、速度、显存）。
+- [ ] 界面人工实测（开始/停止、续录、文稿落盘）。
 - [ ] PyInstaller 打包实测。
 
 ## 第二阶段（未做）

@@ -86,7 +86,7 @@ class ASREngine:
 class Segmenter:
     """基于能量的流式断句：检测到说话开始，静音达到阈值或超过最大时长则输出一段。"""
 
-    def __init__(self, threshold=0.012, end_silence=0.6, min_len=0.8, max_len=12.0, preroll=0.3):
+    def __init__(self, threshold=0.012, end_silence=0.5, min_len=0.8, max_len=8.0, preroll=0.3):
         self.threshold, self.end_silence = threshold, end_silence
         self.min_len, self.max_len = min_len, max_len
         self.preroll = deque(maxlen=max(1, int(preroll * SR / FRAME)))
