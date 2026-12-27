@@ -65,6 +65,31 @@ COOKIE_HELP_TEXT = (
 )
 
 
+DARK_STYLE = """
+QWidget { background-color: #1e1f22; color: #e6e6e6; }
+QLineEdit, QComboBox, QSpinBox, QTextEdit {
+    background-color: #2b2d30; color: #e6e6e6;
+    border: 1px solid #45484d; border-radius: 3px; padding: 2px 4px;
+}
+QComboBox QAbstractItemView {
+    background-color: #2b2d30; color: #e6e6e6;
+    selection-background-color: #3f434a;
+}
+QPushButton {
+    background-color: #33363b; color: #e6e6e6;
+    border: 1px solid #4a4d52; border-radius: 3px; padding: 3px 8px;
+}
+QPushButton:hover { background-color: #40444b; }
+QPushButton:pressed { background-color: #2a2d31; }
+QPushButton:disabled { color: #7a7d82; background-color: #26282c; }
+QCheckBox:disabled { color: #7a7d82; }
+QScrollBar:vertical { background: #1e1f22; width: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: #4f5359; border-radius: 4px; min-height: 24px; }
+QScrollBar::handle:vertical:hover { background: #646970; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+"""
+
+
 class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
@@ -108,6 +133,9 @@ class MainWindow(QWidget):
         self.mirror.setChecked(True)
         self.top = QCheckBox("窗口置顶")
         self.top.toggled.connect(self.set_top)
+        self.dark_mode = QCheckBox("深色模式")
+        self.dark_mode.setChecked(bool(self._cfg.get("dark_mode", False)))
+        self.dark_mode.toggled.connect(self.on_dark_mode_toggled)
         self.ui_ts = QCheckBox("界面显示时间戳")
         self.ui_ts.setChecked(True)
         self.ui_ts.toggled.connect(self.rerender_view)
@@ -172,7 +200,7 @@ class MainWindow(QWidget):
         row2.addWidget(model_dir_btn)
         row2.addWidget(open_btn)
         row3 = QHBoxLayout()
-        for w in (self.follow, self.mirror, self.top):
+        for w in (self.follow, self.mirror, self.top, self.dark_mode):
             row3.addWidget(w)
         row3.addStretch(1)
         row4 = QHBoxLayout()
@@ -202,16 +230,38 @@ class MainWindow(QWidget):
         lay.addWidget(self.view, 1)
         lay.addWidget(self.status)
         self.on_mode_changed()
+        self.apply_theme(self.dark_mode.isChecked(), adjust_text=True)
 
     def apply_font(self):
         self.view.setFont(QFont("Microsoft YaHei", self.font_size.value()))
 
     def apply_text_color(self):
         hex_color = self._text_color.name()
-        self.view.setStyleSheet(f"QTextEdit {{ color: {hex_color}; }}")
+        if self.dark_mode.isChecked():
+            self.view.setStyleSheet(
+                f"QTextEdit {{ background-color: #2b2d30; color: {hex_color}; "
+                "border: 1px solid #45484d; border-radius: 3px; }"
+            )
+        else:
+            self.view.setStyleSheet(f"QTextEdit {{ color: {hex_color}; }}")
         self.color_btn.setStyleSheet(
             f"background-color: {hex_color}; border: 1px solid #888; border-radius: 3px;"
         )
+
+    def apply_theme(self, dark: bool, adjust_text: bool = False):
+        self.setStyleSheet(DARK_STYLE if dark else "")
+        if adjust_text:
+            cur = self._text_color.name().lower()
+            if dark and cur == "#111111":
+                self._text_color = QColor("#f0f0f0")
+            elif not dark and cur == "#f0f0f0":
+                self._text_color = QColor("#111111")
+        self.apply_text_color()
+
+    def on_dark_mode_toggled(self, dark: bool):
+        self._cfg["dark_mode"] = dark
+        save_config(self._cfg)
+        self.apply_theme(dark, adjust_text=True)
 
     def choose_text_color(self):
         color = QColorDialog.getColor(self._text_color, self, "选择字体颜色")
