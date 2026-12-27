@@ -3,7 +3,7 @@ import json
 import os
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QDesktopServices, QFont
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QTextCursor
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QPushButton, QSlider, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
@@ -318,20 +318,43 @@ class MainWindow(QWidget):
             return f"[{ts}] {text}"
         return text
 
+    def _is_at_bottom(self) -> bool:
+        bar = self.view.verticalScrollBar()
+        return bar.value() >= bar.maximum() - 8
+
+    def _append_line_smart(self, line: str):
+        bar = self.view.verticalScrollBar()
+        stick = self._is_at_bottom()
+        old_pos = bar.value()
+        doc = self.view.document()
+        cursor = QTextCursor(doc)
+        cursor.movePosition(QTextCursor.End)
+        if not doc.isEmpty():
+            cursor.insertBlock()
+        cursor.insertText(line)
+        if stick:
+            bar.setValue(bar.maximum())
+        else:
+            bar.setValue(old_pos)
+
     def append_meta(self, s: str):
         self._entries.append((None, s))
-        self.view.append(s)
-        self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
+        self._append_line_smart(s)
 
     def append_transcript(self, ts: str, text: str):
         self._entries.append((ts, text))
-        self.view.append(self._format_entry(ts, text))
-        self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
+        self._append_line_smart(self._format_entry(ts, text))
 
     def rerender_view(self):
+        bar = self.view.verticalScrollBar()
+        stick = self._is_at_bottom()
+        old_pos = bar.value()
         lines = [self._format_entry(ts, text) for ts, text in self._entries]
         self.view.setPlainText("\n".join(lines))
-        self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
+        if stick:
+            bar.setValue(bar.maximum())
+        else:
+            bar.setValue(min(old_pos, bar.maximum()))
 
     def on_txt_ts_toggled(self, on: bool):
         if self.worker is not None:
