@@ -2,10 +2,10 @@
 import os
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
-                               QMessageBox, QPushButton, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QHBoxLayout, QLabel, QLineEdit,
+                               QMessageBox, QPushButton, QSlider, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
 
 from audio_stream import app_dir
 from worker import TranscribeWorker
@@ -45,6 +45,17 @@ class MainWindow(QWidget):
         self.txt_ts = QCheckBox("TXT保存时间戳")
         self.txt_ts.setChecked(True)
         self.txt_ts.toggled.connect(self.on_txt_ts_toggled)
+        self._text_color = QColor("#111111")
+        self.color_btn = QPushButton()
+        self.color_btn.setFixedSize(28, 22)
+        self.color_btn.setToolTip("选择实时转写文字颜色")
+        self.color_btn.clicked.connect(self.choose_text_color)
+        self.opacity_slider = QSlider(Qt.Horizontal)
+        self.opacity_slider.setRange(30, 100)
+        self.opacity_slider.setValue(100)
+        self.opacity_slider.setFixedWidth(120)
+        self.opacity_slider.valueChanged.connect(self.apply_opacity)
+        self.opacity_label = QLabel("100%")
         self.font_size = QSpinBox()
         self.font_size.setRange(10, 40)
         self.font_size.setValue(14)
@@ -55,6 +66,7 @@ class MainWindow(QWidget):
         self.view = QTextEdit()
         self.view.setReadOnly(True)
         self.apply_font()
+        self.apply_text_color()
 
         row1 = QHBoxLayout()
         row1.addWidget(QLabel("直播间"))
@@ -73,17 +85,43 @@ class MainWindow(QWidget):
         for w in (self.ui_ts, self.txt_ts):
             row4.addWidget(w)
         row4.addStretch(1)
+        row5 = QHBoxLayout()
+        row5.addWidget(QLabel("字体颜色"))
+        row5.addWidget(self.color_btn)
+        row5.addSpacing(12)
+        row5.addWidget(QLabel("窗口透明度"))
+        row5.addWidget(self.opacity_slider)
+        row5.addWidget(self.opacity_label)
+        row5.addStretch(1)
 
         lay = QVBoxLayout(self)
         lay.addLayout(row1)
         lay.addLayout(row2)
         lay.addLayout(row3)
         lay.addLayout(row4)
+        lay.addLayout(row5)
         lay.addWidget(self.view, 1)
         lay.addWidget(self.status)
 
     def apply_font(self):
         self.view.setFont(QFont("Microsoft YaHei", self.font_size.value()))
+
+    def apply_text_color(self):
+        hex_color = self._text_color.name()
+        self.view.setStyleSheet(f"QTextEdit {{ color: {hex_color}; }}")
+        self.color_btn.setStyleSheet(
+            f"background-color: {hex_color}; border: 1px solid #888; border-radius: 3px;"
+        )
+
+    def choose_text_color(self):
+        color = QColorDialog.getColor(self._text_color, self, "选择字体颜色")
+        if color.isValid():
+            self._text_color = color
+            self.apply_text_color()
+
+    def apply_opacity(self, value: int):
+        self.setWindowOpacity(value / 100.0)
+        self.opacity_label.setText(f"{value}%")
 
     def set_top(self, on: bool):
         self.setWindowFlag(Qt.WindowStaysOnTopHint, on)
