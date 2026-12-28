@@ -6,6 +6,7 @@ REM 需先在 .venv 中安装 pyinstaller
   --paths src ^
   --collect-all faster_whisper --collect-all ctranslate2 ^
   --collect-all capture_system_or_process_audio ^
+  --collect-all sounddevice --collect-all _sounddevice_data ^
   --exclude-module PySide6.QtWebEngineCore ^
   --exclude-module PySide6.QtWebEngineWidgets ^
   --exclude-module PySide6.QtWebEngineQuick ^

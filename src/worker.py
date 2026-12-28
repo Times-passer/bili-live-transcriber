@@ -9,6 +9,7 @@ import bili_api
 from app_audio import AppAudioStream
 from asr_engine import ASREngine, Segmenter
 from audio_stream import AudioStream
+from device_audio import DeviceAudioStream
 from session_writer import SessionWriter, fmt_hms
 
 CHUNK_BYTES = 16000  # 0.5 秒音频
@@ -22,7 +23,8 @@ class TranscribeWorker(QThread):
 
     def __init__(self, room_input: str, model: str, language: str, out_dir: str,
                  use_mirror: bool, auto_follow: bool, txt_timestamp: bool = True,
-                 cookie: str = "", mode: str = "bili", target_app: dict | None = None):
+                 cookie: str = "", mode: str = "bili", target_app: dict | None = None,
+                 target_device: dict | None = None):
         super().__init__()
         self.room_input, self.model, self.language = room_input, model, language
         self.out_dir, self.use_mirror, self.auto_follow = out_dir, use_mirror, auto_follow
@@ -30,6 +32,7 @@ class TranscribeWorker(QThread):
         self.cookie = cookie
         self.mode = mode
         self.target_app = target_app
+        self.target_device = target_device
         self._writer: SessionWriter | None = None
         self._stop = threading.Event()
         self._stream = None
@@ -67,6 +70,17 @@ class TranscribeWorker(QThread):
             self._app_session(engine, self.target_app)
             return
 
+        if self.mode == "device":
+            if not self.target_device:
+                self.failed.emit("请先选择要抓取的音频输入设备")
+                return
+            self.status.emit("加载识别模型…")
+            engine = ASREngine(self.model, self.language, log=self.status.emit)
+            engine.load()
+            self.status.emit(f"模型就绪（{engine.device.upper()}）")
+            self._device_session(engine, self.target_device)
+            return
+
         self.status.emit("查询直播间…")
         info = bili_api.get_room_info(self.room_input, cookie=self.cookie)
         self.status.emit("加载识别模型…")
@@ -98,6 +112,18 @@ class TranscribeWorker(QThread):
         self.line.emit(f"保存到：{writer.txt_path}")
         stream = self._stream = AppAudioStream()
         stream.start(target_app)
+        self._consume_stream(engine, stream, writer, name)
+
+    def _device_session(self, engine: ASREngine, target_device: dict):
+        name = target_device["name"]
+        idx = target_device["index"]
+        writer = SessionWriter(self.out_dir, f"设备_{name}", idx, f"按音频设备抓取：{name}",
+                               include_timestamp=self.txt_timestamp)
+        self._writer = writer
+        self.line.emit(f"—— 开始抓取设备：{name} ——")
+        self.line.emit(f"保存到：{writer.txt_path}")
+        stream = self._stream = DeviceAudioStream()
+        stream.start(target_device)
         self._consume_stream(engine, stream, writer, name)
 
     def _session(self, engine: ASREngine, info: dict):

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QColorDialog, QCombo
 
 from app_audio import list_audio_apps
 from audio_stream import app_dir
+from device_audio import list_input_devices
 from worker import TranscribeWorker
 
 MODELS = ["auto", "large-v3-turbo", "medium", "small", "base"]
@@ -63,6 +64,20 @@ COOKIE_HELP_TEXT = (
     "• Cookie 等同于你的临时登录凭据，请勿发给他人或截图外传。\n"
     "• 本软件仅把它保存在同目录的 config.json 中（已被 .gitignore 忽略，不会上传）。\n"
     "• 如果在网页端退出登录或过期，重新按上述步骤复制一份覆盖即可。"
+)
+
+
+VBCABLE_HELP_TEXT = (
+    "【为什么用 VB-Cable 分流？】\n"
+    "Windows 10（Build 19045）不支持系统级「按应用回环抓取」，"
+    "通过 VB-Cable 虚拟声卡可以把浏览器声音单独送到虚拟线路，做到不混入游戏声音。\n\n"
+    "【快速设置步骤（只需设置一次）】\n"
+    "1. 安装免费版 VB-Cable（重启电脑生效）：https://vb-audio.com/Cable/\n"
+    "2. 播放直播时，右键任务栏喇叭图标 → 打开「声音设置」→「高级声音选项」→「应用音量和设备首选项」。\n"
+    "3. 把浏览器（如 360ChromeX / Chrome / Edge）的「输出」改为「CABLE Input」。\n"
+    "4. 想同时用耳机/音箱听到声音：打开「声音控制面板」→「录制」→ 双击「CABLE Output」→"
+    "「侦听」选项卡 → 勾选「侦听此设备」，下面选择你的耳机/音箱 → 确定。\n"
+    "5. 回到本软件点「刷新设备」，选择带 🔌 的「CABLE Output」即可开始转写。"
 )
 
 
@@ -140,9 +155,15 @@ class MainWindow(QWidget):
         self.room = QLineEdit()
         self.room.setPlaceholderText("粘贴直播间链接或房间号，如 https://live.bilibili.com/12345")
         self.mode_combo = QComboBox()
-        self.mode_combo.addItem("按应用抓取声音（充电/加密/任意网页）", "app")
+        self.mode_combo.addItem("按音频设备抓取（VB-Cable 分流 / Win10 可用）", "device")
+        self.mode_combo.addItem("按应用抓取声音（充电/加密/任意网页，仅 Win11）", "app")
         self.mode_combo.addItem("B站直播流（不混入游戏声音）", "bili")
         self.mode_combo.currentIndexChanged.connect(self.on_mode_changed)
+        self.device_combo = QComboBox()
+        self.device_refresh_btn = QPushButton("刷新设备")
+        self.device_refresh_btn.clicked.connect(self.refresh_devices)
+        vbcable_help_btn = QPushButton("VB-Cable 教程?")
+        vbcable_help_btn.clicked.connect(self.show_vbcable_help)
         self.app_combo = QComboBox()
         self.app_refresh_btn = QPushButton("刷新应用")
         self.app_refresh_btn.clicked.connect(self.refresh_apps)
@@ -233,6 +254,14 @@ class MainWindow(QWidget):
         bili_lay.addLayout(row1)
         bili_lay.addLayout(row_cookie)
 
+        self.device_panel = QWidget()
+        dev_lay = QHBoxLayout(self.device_panel)
+        dev_lay.setContentsMargins(0, 0, 0, 0)
+        dev_lay.addWidget(QLabel("输入设备"))
+        dev_lay.addWidget(self.device_combo, 1)
+        dev_lay.addWidget(self.device_refresh_btn)
+        dev_lay.addWidget(vbcable_help_btn)
+
         self.app_panel = QWidget()
         app_lay = QHBoxLayout(self.app_panel)
         app_lay.setContentsMargins(0, 0, 0, 0)
@@ -270,6 +299,7 @@ class MainWindow(QWidget):
 
         lay = QVBoxLayout(self)
         lay.addLayout(row_mode)
+        lay.addWidget(self.device_panel)
         lay.addWidget(self.bili_panel)
         lay.addWidget(self.app_panel)
         lay.addLayout(row2)
@@ -326,12 +356,40 @@ class MainWindow(QWidget):
         self.show()
 
     def on_mode_changed(self):
-        is_app = self.mode_combo.currentData() == "app"
-        self.bili_panel.setVisible(not is_app)
-        self.app_panel.setVisible(is_app)
-        self.follow.setEnabled(not is_app)
-        if is_app and self.app_combo.count() == 0:
+        mode = self.mode_combo.currentData()
+        self.bili_panel.setVisible(mode == "bili")
+        self.app_panel.setVisible(mode == "app")
+        self.device_panel.setVisible(mode == "device")
+        self.follow.setEnabled(mode == "bili")
+        if mode == "app" and self.app_combo.count() == 0:
             self.refresh_apps()
+        elif mode == "device" and self.device_combo.count() == 0:
+            self.refresh_devices()
+
+    def refresh_devices(self):
+        self.device_combo.clear()
+        try:
+            devs = list_input_devices()
+        except Exception as e:
+            self.status.setText(f"读取音频设备失败：{e}")
+            return
+        if not devs:
+            self.status.setText("未检测到可用音频输入设备，请安装 VB-Cable 后点「刷新设备」")
+            return
+        for item in devs:
+            self.device_combo.addItem(item["label"], item)
+        if devs[0]["virtual"]:
+            self.status.setText(f"已自动选中虚拟声卡：{devs[0]['name']}（共 {len(devs)} 个设备）")
+        else:
+            self.status.setText(f"已检测到 {len(devs)} 个输入设备（未检测到 VB-Cable，可点「VB-Cable 教程?」）")
+
+    def show_vbcable_help(self):
+        box = QMessageBox(self)
+        box.setWindowTitle("VB-Cable 虚拟声卡分流设置教程（Win10 可用）")
+        box.setIcon(QMessageBox.Information)
+        box.setText(VBCABLE_HELP_TEXT)
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.exec()
 
     def refresh_apps(self):
         self.app_combo.clear()
@@ -379,7 +437,18 @@ class MainWindow(QWidget):
             self.worker.stop()
             return
         mode = self.mode_combo.currentData()
-        if mode == "app":
+        if mode == "device":
+            target_device = self.device_combo.currentData()
+            if not target_device:
+                QMessageBox.warning(self, "提示", "请先点击「刷新设备」并选择要抓取的音频输入设备（如 CABLE Output）")
+                return
+            self._entries.clear()
+            self.view.clear()
+            self.worker = TranscribeWorker("", self.model.currentText(), self.lang.currentData(),
+                                           self.out_dir, self.mirror.isChecked(), False,
+                                           txt_timestamp=self.txt_ts.isChecked(),
+                                           mode="device", target_device=target_device)
+        elif mode == "app":
             target_app = self.app_combo.currentData()
             if not target_app:
                 QMessageBox.warning(self, "提示", "请先点击「刷新应用」并选择要抓取声音的应用（如 chrome.exe）")
