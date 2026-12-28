@@ -66,28 +66,63 @@ COOKIE_HELP_TEXT = (
 )
 
 
-DARK_STYLE = """
-QWidget { background-color: #1e1f22; color: #e6e6e6; }
-QLineEdit, QComboBox, QSpinBox, QTextEdit {
-    background-color: #2b2d30; color: #e6e6e6;
-    border: 1px solid #45484d; border-radius: 3px; padding: 2px 4px;
+DARK_PALETTE = {
+    "bg": "#1e1f22",
+    "fg": "#e6e6e6",
+    "input_bg": "#2b2d30",
+    "border": "#45484d",
+    "sel_bg": "#3f434a",
+    "btn_bg": "#33363b",
+    "btn_border": "#4a4d52",
+    "btn_hover": "#40444b",
+    "btn_pressed": "#2a2d31",
+    "disabled_fg": "#7a7d82",
+    "disabled_bg": "#26282c",
+    "scroll_handle": "#4f5359",
+    "scroll_hover": "#646970",
 }
-QComboBox QAbstractItemView {
-    background-color: #2b2d30; color: #e6e6e6;
-    selection-background-color: #3f434a;
+
+LIGHT_PALETTE = {
+    "bg": "#f3f4f6",
+    "fg": "#1e1f22",
+    "input_bg": "#ffffff",
+    "border": "#c5c8ce",
+    "sel_bg": "#dce6f5",
+    "btn_bg": "#ffffff",
+    "btn_border": "#bfc3ca",
+    "btn_hover": "#e9ecf0",
+    "btn_pressed": "#dde1e7",
+    "disabled_fg": "#9aa0a6",
+    "disabled_bg": "#ebedf0",
+    "scroll_handle": "#c2c6cc",
+    "scroll_hover": "#a8adb5",
 }
-QPushButton {
-    background-color: #33363b; color: #e6e6e6;
-    border: 1px solid #4a4d52; border-radius: 3px; padding: 3px 8px;
-}
-QPushButton:hover { background-color: #40444b; }
-QPushButton:pressed { background-color: #2a2d31; }
-QPushButton:disabled { color: #7a7d82; background-color: #26282c; }
-QCheckBox:disabled { color: #7a7d82; }
-QScrollBar:vertical { background: #1e1f22; width: 10px; margin: 0; }
-QScrollBar::handle:vertical { background: #4f5359; border-radius: 4px; min-height: 24px; }
-QScrollBar::handle:vertical:hover { background: #646970; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+
+
+def build_theme_style(p: dict) -> str:
+    """深浅色共用同一套盒模型尺寸，避免切换主题时控件高度/宽度抖动。"""
+    return f"""
+QWidget {{ background-color: {p['bg']}; color: {p['fg']}; }}
+QLineEdit, QComboBox, QSpinBox, QTextEdit {{
+    background-color: {p['input_bg']}; color: {p['fg']};
+    border: 1px solid {p['border']}; border-radius: 3px; padding: 2px 4px;
+}}
+QComboBox QAbstractItemView {{
+    background-color: {p['input_bg']}; color: {p['fg']};
+    selection-background-color: {p['sel_bg']};
+}}
+QPushButton {{
+    background-color: {p['btn_bg']}; color: {p['fg']};
+    border: 1px solid {p['btn_border']}; border-radius: 3px; padding: 3px 8px;
+}}
+QPushButton:hover {{ background-color: {p['btn_hover']}; }}
+QPushButton:pressed {{ background-color: {p['btn_pressed']}; }}
+QPushButton:disabled {{ color: {p['disabled_fg']}; background-color: {p['disabled_bg']}; }}
+QCheckBox:disabled {{ color: {p['disabled_fg']}; }}
+QScrollBar:vertical {{ background: {p['bg']}; width: 10px; margin: 0; }}
+QScrollBar::handle:vertical {{ background: {p['scroll_handle']}; border-radius: 4px; min-height: 24px; }}
+QScrollBar::handle:vertical:hover {{ background: {p['scroll_hover']}; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 """
 
 
@@ -251,19 +286,18 @@ class MainWindow(QWidget):
 
     def apply_text_color(self):
         hex_color = self._text_color.name()
-        if self.dark_mode.isChecked():
-            self.view.setStyleSheet(
-                f"QTextEdit {{ background-color: #2b2d30; color: {hex_color}; "
-                "border: 1px solid #45484d; border-radius: 3px; }"
-            )
-        else:
-            self.view.setStyleSheet(f"QTextEdit {{ color: {hex_color}; }}")
+        p = DARK_PALETTE if self.dark_mode.isChecked() else LIGHT_PALETTE
+        self.view.setStyleSheet(
+            f"QTextEdit {{ background-color: {p['input_bg']}; color: {hex_color}; "
+            f"border: 1px solid {p['border']}; border-radius: 3px; padding: 2px 4px; }}"
+        )
         self.color_btn.setStyleSheet(
             f"background-color: {hex_color}; border: 1px solid #888; border-radius: 3px;"
         )
 
     def apply_theme(self, dark: bool, adjust_text: bool = False):
-        self.setStyleSheet(DARK_STYLE if dark else "")
+        p = DARK_PALETTE if dark else LIGHT_PALETTE
+        self.setStyleSheet(build_theme_style(p))
         if adjust_text:
             cur = self._text_color.name().lower()
             if dark and cur == "#111111":
