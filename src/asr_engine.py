@@ -1,4 +1,5 @@
 """本地语音识别：基于 faster-whisper，自动选择 CUDA / CPU；附带简易能量 VAD 断句。"""
+import gc
 import glob
 import os
 import subprocess
@@ -98,7 +99,25 @@ class ASREngine:
         self.log(f"加载模型 {name}（CPU / int8），首次运行需下载…")
         self.model = WhisperModel(name, device="cpu", compute_type="int8")
 
-    def transcribe(self, audio: np.ndarray) -> str:
+    def _is_cuda_oom(self, err: Exception) -> bool:
+        msg = str(err).lower()
+        return any(k in msg for k in (
+            "out of memory",
+            "cublas_status_alloc_failed",
+            "cudnn_status_alloc_failed",
+            "cuda failed with error out of memory",
+            "cudaerror_out_of_memory",
+        ))
+
+    def _fallback_to_cpu_small(self):
+        from faster_whisper import WhisperModel
+        self.log("显存不足，自动切换至 CPU（small / int8）继续转写…")
+        self.model = None
+        gc.collect()
+        self.device = "cpu"
+        self.model = WhisperModel("small", device="cpu", compute_type="int8")
+
+    def _transcribe_once(self, audio: np.ndarray) -> str:
         prompt = "以下是普通话的句子，使用简体中文。" if self.language in (None, "zh") else None
         segments, _ = self.model.transcribe(
             audio, language=self.language, beam_size=5 if self.device == "cuda" else 1,
@@ -113,6 +132,15 @@ class ASREngine:
         if any(h in text for h in HALLUCINATIONS) and len(text) < 30:
             return ""
         return text
+
+    def transcribe(self, audio: np.ndarray) -> str:
+        try:
+            return self._transcribe_once(audio)
+        except Exception as e:
+            if self.device == "cuda" and self._is_cuda_oom(e):
+                self._fallback_to_cpu_small()
+                return self._transcribe_once(audio)
+            raise
 
 
 class Segmenter:
