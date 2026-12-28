@@ -1,6 +1,7 @@
 """本地语音识别：基于 faster-whisper，自动选择 CUDA / CPU；附带简易能量 VAD 断句。"""
 import glob
 import os
+import subprocess
 import sys
 from collections import deque
 
@@ -17,7 +18,17 @@ def setup_cuda_dll_paths():
     """Windows 下 pip 安装的 nvidia-* 包的 DLL 不在默认搜索路径中，需手动加入。"""
     if os.name != "nt":
         return
-    for p in list(sys.path):
+    roots = list(sys.path)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.insert(0, meipass)
+    if getattr(sys, "frozen", False):
+        roots.insert(0, os.path.dirname(sys.executable))
+    seen = set()
+    for p in roots:
+        if not p or p in seen:
+            continue
+        seen.add(p)
         nv = os.path.join(p, "nvidia")
         if os.path.isdir(nv):
             for b in glob.glob(os.path.join(nv, "*", "bin")):
@@ -26,6 +37,19 @@ def setup_cuda_dll_paths():
                 except OSError:
                     pass
                 os.environ["PATH"] = b + os.pathsep + os.environ.get("PATH", "")
+
+
+def get_free_vram_mb() -> int | None:
+    """查询首块 NVIDIA 显卡当前可用显存（MiB），失败返回 None。"""
+    try:
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            text=True, timeout=3, stderr=subprocess.DEVNULL, creationflags=flags,
+        ).strip().splitlines()[0]
+        return int(out.strip())
+    except Exception:
+        return None
 
 
 def detect_device() -> str:
@@ -52,7 +76,15 @@ class ASREngine:
         self.device = detect_device()
         name = self.model_name
         if name == "auto":
-            name = "large-v3-turbo" if self.device == "cuda" else "small"
+            if self.device == "cuda":
+                free_mb = get_free_vram_mb()
+                if free_mb is not None and free_mb < 3500:
+                    self.log(f"当前可用显存约 {free_mb} MiB，自动选用 small 以避免显存不足")
+                    name = "small"
+                else:
+                    name = "large-v3-turbo"
+            else:
+                name = "small"
         if self.device == "cuda":
             try:
                 self.log(f"加载模型 {name}（GPU / float16），首次运行需下载…")
