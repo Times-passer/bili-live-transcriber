@@ -28,6 +28,75 @@ def _norm_name(name: str) -> str:
     return " ".join(name.replace("\r", " ").replace("\n", " ").split()).strip()
 
 
+def find_cable_output_apps() -> dict[str, list[dict]]:
+    """检查当前是否有软件将音频输出到了 VB-Cable 端点（Windows 10/11）。
+
+    返回 {"cable_input": [...], "cable_in_16ch": [...], "other_cable": [...]}
+    """
+    import comtypes
+    import psutil
+    from comtypes import CLSCTX_ALL, CoCreateInstance
+    from pycaw.constants import CLSID_MMDeviceEnumerator
+    from pycaw.pycaw import (
+        AudioUtilities,
+        EDataFlow,
+        IAudioSessionControl2,
+        IAudioSessionManager2,
+        IMMDeviceEnumerator,
+    )
+
+    result: dict[str, list[dict]] = {
+        "cable_input": [],
+        "cable_in_16ch": [],
+        "other_cable": [],
+    }
+    comtypes.CoInitialize()
+    try:
+        dev_enum = CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, CLSCTX_ALL)
+        col = dev_enum.EnumAudioEndpoints(EDataFlow.eRender.value, 1)  # DEVICE_STATE_ACTIVE
+        for i in range(col.GetCount()):
+            dev = col.Item(i)
+            name = (AudioUtilities.CreateDevice(dev).FriendlyName or "").strip()
+            low = name.lower()
+            if "cable" not in low:
+                continue
+            if "16ch" in low:
+                bucket = "cable_in_16ch"
+            elif "cable input" in low:
+                bucket = "cable_input"
+            else:
+                bucket = "other_cable"
+            mgr = dev.Activate(IAudioSessionManager2._iid_, CLSCTX_ALL, None).QueryInterface(
+                IAudioSessionManager2
+            )
+            enum = mgr.GetSessionEnumerator()
+            for j in range(enum.GetCount()):
+                ctl = enum.GetSession(j).QueryInterface(IAudioSessionControl2)
+                pid = int(ctl.GetProcessId() or 0)
+                if not pid:
+                    continue
+                state = int(ctl.GetState())  # 0=Inactive, 1=Active, 2=Expired
+                try:
+                    pname = psutil.Process(pid).name()
+                except Exception:
+                    pname = f"PID {pid}"
+                result[bucket].append({
+                    "name": pname,
+                    "pid": pid,
+                    "active": state == 1,
+                    "endpoint": name,
+                })
+    finally:
+        comtypes.CoUninitialize()
+    return result
+
+
+def open_app_volume_settings():
+    """打开 Windows「应用音量和设备首选项」设置页。"""
+    import os
+    os.startfile("ms-settings:apps-volume")
+
+
 def list_input_devices() -> list[dict]:
     """返回可用音频输入设备列表，虚拟声卡（如 VB-Cable）优先排在前面。"""
     sd = _import_sd()

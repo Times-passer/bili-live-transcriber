@@ -9,6 +9,7 @@ if exist ".venv\Scripts\pyinstaller.exe" set "PYI=.venv\Scripts\pyinstaller.exe"
   --collect-all faster_whisper --collect-all ctranslate2 ^
   --collect-all capture_system_or_process_audio ^
   --collect-all sounddevice --collect-all _sounddevice_data ^
+  --hidden-import pycaw --hidden-import comtypes --hidden-import psutil ^
   --collect-binaries nvidia ^
   --exclude-module PySide6.QtWebEngineCore ^
   --exclude-module PySide6.QtWebEngineWidgets ^

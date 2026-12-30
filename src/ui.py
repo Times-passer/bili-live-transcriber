@@ -3,7 +3,7 @@ import json
 import os
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QTextCursor
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QTextBlockFormat, QTextCursor
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QColorDialog, QComboBox, QHBoxLayout,
                                QLabel, QLineEdit, QMessageBox, QPushButton, QSlider, QSpinBox,
@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QColorDialog, QCombo
 
 from app_audio import list_audio_apps
 from audio_stream import app_dir
-from device_audio import list_input_devices
+from device_audio import find_cable_output_apps, list_input_devices, open_app_volume_settings
 from worker import TranscribeWorker
 
 MODELS = ["auto", "large-v3-turbo", "medium", "small", "base"]
@@ -156,6 +156,7 @@ class MainWindow(QWidget):
         self.worker: TranscribeWorker | None = None
         self.out_dir = os.path.join(app_dir(), "transcripts")
         self._cfg = load_config()
+        self._loading_cfg = True
         # 记录已显示条目，支持随时切换界面时间戳显示
         self._entries: list[tuple[str | None, str]] = []
 
@@ -169,6 +170,9 @@ class MainWindow(QWidget):
         self.device_combo = QComboBox()
         self.device_refresh_btn = QPushButton("刷新设备")
         self.device_refresh_btn.clicked.connect(self.refresh_devices)
+        self.check_route_btn = QPushButton("检查输出")
+        self.check_route_btn.setToolTip("检查当前是否有软件输出到 VB-Cable，若没有则打开「应用音量和设备首选项」")
+        self.check_route_btn.clicked.connect(self.check_cable_routing)
         vbcable_help_btn = QPushButton("VB-Cable 教程?")
         vbcable_help_btn.clicked.connect(self.show_vbcable_help)
         self.app_combo = QComboBox()
@@ -206,20 +210,39 @@ class MainWindow(QWidget):
         self.txt_ts = QCheckBox("TXT保存时间戳")
         self.txt_ts.setChecked(True)
         self.txt_ts.toggled.connect(self.on_txt_ts_toggled)
-        self._text_color = QColor("#111111")
+        saved_color = self._cfg.get("text_color")
+        self._has_custom_color = bool(saved_color) and QColor(str(saved_color)).isValid()
+        self._text_color = QColor(str(saved_color)) if self._has_custom_color else QColor("#111111")
         self.color_btn = QPushButton()
         self.color_btn.setFixedSize(28, 22)
         self.color_btn.setToolTip("选择实时转写文字颜色")
         self.color_btn.clicked.connect(self.choose_text_color)
+        saved_opacity = max(30, min(100, int(self._cfg.get("opacity", 100))))
         self.opacity_slider = QSlider(Qt.Horizontal)
         self.opacity_slider.setRange(30, 100)
-        self.opacity_slider.setValue(100)
+        self.opacity_slider.setValue(saved_opacity)
         self.opacity_slider.setFixedWidth(120)
         self.opacity_slider.valueChanged.connect(self.apply_opacity)
-        self.opacity_label = QLabel("100%")
+        self.opacity_label = QLabel(f"{saved_opacity}%")
+        self.font_family = QComboBox()
+        self.font_family.setMaximumWidth(150)
+        preferred_fonts = ["Microsoft YaHei", "SimSun", "SimHei", "KaiTi", "FangSong", "DengXian", "NSimSun", "Segoe UI", "Consolas"]
+        available = set(QFontDatabase.families())
+        ordered_fonts = [f for f in preferred_fonts if f in available]
+        for f in sorted(available):
+            if f not in ordered_fonts and not f.startswith("@"):
+                ordered_fonts.append(f)
+        if not ordered_fonts:
+            ordered_fonts = ["Microsoft YaHei"]
+        self.font_family.addItems(ordered_fonts)
+        saved_family = str(self._cfg.get("font_family", "Microsoft YaHei"))
+        if saved_family in ordered_fonts:
+            self.font_family.setCurrentText(saved_family)
+        self.font_family.currentTextChanged.connect(self.apply_font)
+        saved_size = max(10, min(40, int(self._cfg.get("font_size", 14))))
         self.font_size = QSpinBox()
         self.font_size.setRange(10, 40)
-        self.font_size.setValue(14)
+        self.font_size.setValue(saved_size)
         self.font_size.setAlignment(Qt.AlignCenter)
         self.font_size.setButtonSymbols(QAbstractSpinBox.NoButtons)
         self.font_size.setFixedWidth(40)
@@ -232,6 +255,15 @@ class MainWindow(QWidget):
         self.font_inc_btn.setFixedSize(28, 24)
         self.font_inc_btn.setToolTip("增大字号")
         self.font_inc_btn.clicked.connect(self.font_size.stepUp)
+        saved_lh = max(100, min(250, int(self._cfg.get("line_height", 120))))
+        self.line_height = QSpinBox()
+        self.line_height.setRange(100, 250)
+        self.line_height.setSingleStep(10)
+        self.line_height.setSuffix("%")
+        self.line_height.setValue(saved_lh)
+        self.line_height.setFixedWidth(68)
+        self.line_height.setToolTip("调节字幕行距（百分比）")
+        self.line_height.valueChanged.connect(self.apply_line_height)
         model_dir_btn = QPushButton("打开模型目录")
         model_dir_btn.clicked.connect(self.open_model_dir)
         open_btn = QPushButton("打开文稿目录")
@@ -267,6 +299,7 @@ class MainWindow(QWidget):
         dev_lay.addWidget(QLabel("输入设备"))
         dev_lay.addWidget(self.device_combo, 1)
         dev_lay.addWidget(self.device_refresh_btn)
+        dev_lay.addWidget(self.check_route_btn)
         dev_lay.addWidget(vbcable_help_btn)
 
         self.app_panel = QWidget()
@@ -291,18 +324,25 @@ class MainWindow(QWidget):
             row4.addWidget(w)
         row4.addStretch(1)
         row5 = QHBoxLayout()
+        row5.addWidget(QLabel("字体"))
+        row5.addWidget(self.font_family)
+        row5.addSpacing(8)
         row5.addWidget(QLabel("字号"))
         row5.addWidget(self.font_dec_btn)
         row5.addWidget(self.font_size)
         row5.addWidget(self.font_inc_btn)
-        row5.addSpacing(12)
-        row5.addWidget(QLabel("字体颜色"))
-        row5.addWidget(self.color_btn)
-        row5.addSpacing(12)
-        row5.addWidget(QLabel("窗口透明度"))
-        row5.addWidget(self.opacity_slider)
-        row5.addWidget(self.opacity_label)
+        row5.addSpacing(8)
+        row5.addWidget(QLabel("行距"))
+        row5.addWidget(self.line_height)
         row5.addStretch(1)
+        row6 = QHBoxLayout()
+        row6.addWidget(QLabel("字体颜色"))
+        row6.addWidget(self.color_btn)
+        row6.addSpacing(12)
+        row6.addWidget(QLabel("窗口透明度"))
+        row6.addWidget(self.opacity_slider)
+        row6.addWidget(self.opacity_label)
+        row6.addStretch(1)
 
         lay = QVBoxLayout(self)
         lay.addLayout(row_mode)
@@ -313,13 +353,38 @@ class MainWindow(QWidget):
         lay.addLayout(row3)
         lay.addLayout(row4)
         lay.addLayout(row5)
+        lay.addLayout(row6)
         lay.addWidget(self.view, 1)
         lay.addWidget(self.status)
         self.on_mode_changed()
-        self.apply_theme(self.dark_mode.isChecked(), adjust_text=True)
+        self.apply_theme(self.dark_mode.isChecked(), adjust_text=not self._has_custom_color)
+        self.apply_opacity(saved_opacity)
+        self.apply_line_height(saved_lh)
+        self._loading_cfg = False
+
+    def _save_pref(self, key: str, value):
+        if getattr(self, "_loading_cfg", False):
+            return
+        self._cfg[key] = value
+        save_config(self._cfg)
 
     def apply_font(self):
-        self.view.setFont(QFont("Microsoft YaHei", self.font_size.value()))
+        family = self.font_family.currentText() or "Microsoft YaHei"
+        size = self.font_size.value()
+        self.view.setFont(QFont(family, size))
+        self._save_pref("font_family", family)
+        self._save_pref("font_size", size)
+
+    def apply_line_height(self, value: int):
+        bar = self.view.verticalScrollBar()
+        old_pos = bar.value()
+        fmt = QTextBlockFormat()
+        fmt.setLineHeight(float(value), QTextBlockFormat.ProportionalHeight.value)
+        cursor = QTextCursor(self.view.document())
+        cursor.select(QTextCursor.Document)
+        cursor.mergeBlockFormat(fmt)
+        bar.setValue(min(old_pos, bar.maximum()))
+        self._save_pref("line_height", int(value))
 
     def apply_text_color(self):
         hex_color = self._text_color.name()
@@ -346,17 +411,20 @@ class MainWindow(QWidget):
     def on_dark_mode_toggled(self, dark: bool):
         self._cfg["dark_mode"] = dark
         save_config(self._cfg)
-        self.apply_theme(dark, adjust_text=True)
+        self.apply_theme(dark, adjust_text=not self._has_custom_color)
 
     def choose_text_color(self):
         color = QColorDialog.getColor(self._text_color, self, "选择字体颜色")
         if color.isValid():
             self._text_color = color
+            self._has_custom_color = True
+            self._save_pref("text_color", color.name())
             self.apply_text_color()
 
     def apply_opacity(self, value: int):
         self.setWindowOpacity(value / 100.0)
         self.opacity_label.setText(f"{value}%")
+        self._save_pref("opacity", int(value))
 
     def set_top(self, on: bool):
         self.setWindowFlag(Qt.WindowStaysOnTopHint, on)
@@ -389,6 +457,56 @@ class MainWindow(QWidget):
             self.status.setText(f"已自动选中虚拟声卡：{devs[0]['name']}（共 {len(devs)} 个设备）")
         else:
             self.status.setText(f"已检测到 {len(devs)} 个输入设备（未检测到 VB-Cable，可点「VB-Cable 教程?」）")
+
+    def check_cable_routing(self):
+        try:
+            info = find_cable_output_apps()
+        except Exception as e:
+            QMessageBox.warning(self, "检查失败", f"读取音频会话失败：{e}")
+            return
+
+        def fmt_apps(items: list[dict]) -> str:
+            return "\n".join(
+                f"• {a['name']} (PID {a['pid']}){' 🔊 播放中' if a['active'] else '（静音/空闲）'}"
+                for a in items
+            )
+
+        in_apps = info.get("cable_input", [])
+        in16_apps = info.get("cable_in_16ch", [])
+        other_apps = info.get("other_cable", [])
+
+        if in_apps or in16_apps or other_apps:
+            parts = []
+            if in_apps:
+                parts.append(f"【CABLE Input (VB-Audio Virtual Cable)】\n{fmt_apps(in_apps)}")
+            if in16_apps:
+                parts.append(f"【CABLE In 16ch (VB-Audio Virtual Cable)】\n{fmt_apps(in16_apps)}")
+            if other_apps:
+                parts.append(f"【其他 VB-Cable 端点】\n{fmt_apps(other_apps)}")
+            msg = "当前检测到以下软件输出到 VB-Cable：\n\n" + "\n\n".join(parts)
+            if in16_apps and not in_apps:
+                msg += "\n\n提示：免费版 VB-Cable 中通常只有「CABLE Input」会连通到「CABLE Output」；若转写抓不到声音，请在「应用音量和设备首选项」中改为「CABLE Input」。"
+            self.status.setText("已检测到软件输出到 VB-Cable")
+            QMessageBox.information(self, "VB-Cable 输出检查", msg)
+            return
+
+        self.status.setText("未检测到软件输出到 VB-Cable，已打开「应用音量和设备首选项」")
+        try:
+            open_app_volume_settings()
+        except Exception as e:
+            QMessageBox.warning(
+                self, "提示",
+                f"未检测到有软件输出到 VB-Cable，且自动打开设置页失败：{e}\n"
+                "请手动右键任务栏喇叭 →「打开声音设置(E)」→「高级声音选项」→「应用音量和设备首选项」。"
+            )
+            return
+        QMessageBox.information(
+            self, "未检测到 VB-Cable 输出",
+            "目前没有检测到任何软件将输出设置为 VB-Cable（CABLE Input / CABLE In 16ch）。\n\n"
+            "已为你打开「应用音量和设备首选项」，请把浏览器的「输出」设置为\n"
+            "「CABLE Input (VB-Audio Virtual Cable)」。\n"
+            "（注意：浏览器需先打开过声音或正在播放，才会出现在列表中）"
+        )
 
     def show_vbcable_help(self):
         box = QMessageBox(self)
@@ -505,6 +623,9 @@ class MainWindow(QWidget):
         cursor.movePosition(QTextCursor.End)
         if not doc.isEmpty():
             cursor.insertBlock()
+        fmt = QTextBlockFormat()
+        fmt.setLineHeight(float(self.line_height.value()), QTextBlockFormat.ProportionalHeight.value)
+        cursor.mergeBlockFormat(fmt)
         cursor.insertText(line)
         if stick:
             bar.setValue(bar.maximum())
@@ -525,6 +646,7 @@ class MainWindow(QWidget):
         old_pos = bar.value()
         lines = [self._format_entry(ts, text) for ts, text in self._entries]
         self.view.setPlainText("\n".join(lines))
+        self.apply_line_height(self.line_height.value())
         if stick:
             bar.setValue(bar.maximum())
         else:

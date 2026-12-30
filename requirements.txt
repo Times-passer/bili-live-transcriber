@@ -3,3 +3,4 @@ faster-whisper>=1.1.0
 numpy
 capture-system-or-process-audio>=1.4.0
 sounddevice>=0.4.6
+pycaw>=20240210
